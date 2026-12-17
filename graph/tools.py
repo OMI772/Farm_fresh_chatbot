@@ -1,7 +1,7 @@
 from langchain_core.tools import tool
 from langchain_community.tools import DuckDuckGoSearchRun
 from langchain_community.utilities.duckduckgo_search import DuckDuckGoSearchAPIWrapper
-
+from retriever.retrieval_pipeline import generate_response_from_documents
 from mock.mock_order_api import get_order_status
 
 # "wt-wt" (langchain default) is parsed as lang=wt by ddgs and breaks Wikipedia lookups.
@@ -26,7 +26,14 @@ def get_order_tracking(order_id: str) -> dict:
     return get_order_status(order_id=order_id)
 
 
+# TOOL_LIST = [
+#     search_on_duckduckgo,
+#     get_order_tracking,
+#     generate_response_from_documents
+# ]
+
+
 TOOL_LIST = [
-    search_on_duckduckgo,
     get_order_tracking,
+    generate_response_from_documents
 ]
