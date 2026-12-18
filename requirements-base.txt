@@ -1,0 +1,20 @@
+# Runtime dependencies without the ML stack (used by CI and the MCP container).
+streamlit>=1.47.0,<2.0.0
+python-dotenv>=1.0.0,<2.0.0
+pydantic-settings>=2.4.0,<3.0.0
+
+# LangChain / LangGraph
+langchain-core>=0.3.0,<0.4.0
+langchain-openai>=0.3.0,<0.4.0
+langchain-ollama>=0.3.0,<0.4.0
+langchain-text-splitters>=0.3.0,<0.4.0
+langchain-postgres>=0.0.14,<0.1.0
+langgraph>=0.6.0,<0.7.0
+langgraph-checkpoint-postgres>=2.0.0,<3.0.0
+
+# Database
+psycopg[binary,pool]>=3.2.0,<4.0.0
+
+# Tools
+ddgs>=9.0.0,<10.0.0
+mcp>=1.9.0,<2.0.0

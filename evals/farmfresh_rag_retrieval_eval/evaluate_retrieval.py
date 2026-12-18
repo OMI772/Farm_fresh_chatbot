@@ -1,7 +1,7 @@
 
 from os import path
 import json
-from retriever.retrieval_pipeline import get_retriever
+from rag.retriever import get_retriever
 
 def evaluate_retrieval(expected_ids, retrieved_ids, k=3):
     """

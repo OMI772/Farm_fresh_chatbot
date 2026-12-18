@@ -33,3 +33,8 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Lint / caches
+.ruff_cache/
+generation_results.json
+

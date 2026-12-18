@@ -1,1 +1,1 @@
-"""LangGraph workflow, nodes, tools, and state definitions."""
+"""LangGraph orchestrator: state, router, agent nodes and workflow."""

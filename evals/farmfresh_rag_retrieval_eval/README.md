@@ -3,12 +3,12 @@
 This is a synthetic, self-contained practice corpus for learning RAG evaluation.
 
 ## Contents
-- `documents/`: 15 small knowledge-base documents with stable IDs.
-- `farmfresh_policy.md`: fictional assistant grounding, safety, and commerce policy.
+- `data/knowledge_base/`: 15 small knowledge-base documents with stable IDs.
+- `data/farmfresh_policy.md`: fictional assistant grounding, safety, and commerce policy.
 - `eval_set.json`: 30 evaluation cases with questions, relevant document IDs, expected answers, answerability, and tags.
 
 ## Suggested first run
-1. Ingest every Markdown file in `documents/` into your RAG index.
+1. Ingest the knowledge base (`data/knowledge_base/`): `python -m rag.ingestion`.
 2. Preserve each `Document ID` as metadata (for example `document_id`).
 3. Parse `eval_set.json`.
 4. For each case, query your retriever and record the returned document IDs in rank order.
