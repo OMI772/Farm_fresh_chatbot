@@ -1,224 +1,237 @@
-# FarmFresh AI Chatbot
+# 🌱 FarmFresh AI
 
-An intelligent farming and food assistant built with **Streamlit**, **LangGraph**, and **Ollama**. The chatbot answers general questions via web search and tracks FarmFresh orders using tool-augmented LLM workflows with persistent conversation history in PostgreSQL.
+A production-ready, multi-tool RAG assistant for a farm-produce and gardening-supplies company.
+Built with **LangGraph**, **Streamlit**, **PostgreSQL + pgvector** and the **Model Context Protocol (MCP)**.
+
+FarmFresh AI answers farming questions from a curated knowledge base (with citations), tracks
+orders, searches the web for current information, and can do several of these **in parallel for
+one message**. Every chat is saved and automatically named from its content, like Claude.
 
 ## Features
 
-- **Conversational UI** — Streamlit chat interface with multi-thread support
-- **Agentic workflow** — LangGraph state machine with conditional tool routing
-- **Web search** — DuckDuckGo integration for up-to-date answers
-- **Order tracking** — Mock order status lookup (FF1001, FF1002, FF1003)
-- **Persistent memory** — Conversation checkpoints stored in PostgreSQL
-- **Optional tracing** — LangSmith integration for observability
-
-## How it works
-
-This project combines an LLM agent, a LangGraph workflow, tool calling, and PostgreSQL-backed persistence.
-
-### LangGraph workflow
-
-The agent is built as a **state machine** in `graph/workflow.py`:
-
-```
-START → generate_response → [tools_condition] → tools → generate_response → END
-                              ↓ (no tool call)
-                             END
-```
-
-- **`generate_response`** — Calls the Ollama LLM (`llama3.2`) with the current message history.
-- **`tools`** — Runs any tool the model requested (search, order lookup).
-- **`tools_condition`** — LangGraph’s built-in router that sends the flow to `tools` when the LLM returns tool calls, otherwise ends the turn.
-
-Conversation state is defined in `graph/state.py` as a `ChatState` with a `messages` list. New messages are merged in via LangGraph’s `add_messages` reducer.
-
-### Tool calling
-
-The LLM is **tool-augmented** in `graph/nodes.py`:
-
-- `ChatOllama` is bound to tools with `model.bind_tools(TOOL_LIST)`.
-- When the model needs live data, it returns structured **tool calls** instead of a plain text answer.
-- `ToolNode` executes those calls and appends **tool results** back into state.
-- The graph loops to `generate_response` so the model can read tool output and reply in natural language.
-
-| Tool | File | Purpose |
-|---|---|---|
-| `search_on_duckduckgo` | `graph/tools.py` | Web search via DuckDuckGo (`ddgs`) for up-to-date answers |
-| `get_order_tracking` | `graph/tools.py` | Mock FarmFresh order status lookup (`mock/mock_order_api.py`) |
-
-Example flow for *“Track order FF1001”*:
-
-1. User message is added to state.
-2. LLM decides to call `get_order_tracking(order_id="FF1001")`.
-3. Tool node runs the mock API and returns status JSON.
-4. LLM generates a final assistant message using that result.
-
-### PostgreSQL checkpointer
-
-Conversation history is persisted with **LangGraph’s `PostgresSaver`** (`graph/workflow.py`):
-
-- Each chat thread uses a unique `thread_id` (UUID).
-- After every graph step, LangGraph saves a **checkpoint** to PostgreSQL.
-- `checkpointer.setup()` creates the required tables on startup.
-- The Streamlit sidebar loads past threads via `ThreadService`, which lists `thread_id`s from the checkpointer.
-- Switching threads calls `workflow.get_state()` to restore the full message history.
-
-This gives the chatbot **durable memory** across app restarts without custom session storage.
-
-### PostgreSQL connection
-
-Database access is handled in `dao/db_conn.py`:
-
-- Reads `DATABASE_URL` from `.env` (see `config/settings.py`).
-- Creates a **`psycopg` connection pool** (`min_size=1`, `max_size=5`).
-- Pool settings: `autocommit=True`, `dict_row` factory for LangGraph compatibility.
-- The same pool is passed to `PostgresSaver`, so checkpoint reads/writes reuse pooled connections.
-
-**Example connection string:**
-
-```
-DATABASE_URL=postgresql://farmfresh_app:your_password@localhost:5432/farmfresh
-```
+| Area | What it does |
+|---|---|
+| **Orchestrator** | LangGraph router classifies each message and fans out to one or more specialist agents in parallel, then a single node writes one grounded answer. |
+| **RAG** | 15 knowledge-base documents chunked, embedded (MiniLM) and stored in pgvector; answers cite document IDs like `[FF-004]`. |
+| **Tools** | Knowledge base, order tracking, DuckDuckGo web search. |
+| **MCP** | FarmFresh tools exposed as an MCP server (stdio or HTTP); the app can call its order tool *through* MCP. |
+| **Named sessions** | After the first answer, an LLM writes a 2–6 word title; sidebar groups chats by Today / Yesterday / Previous 7 days / Older, with search, rename and delete. |
+| **UI** | Custom-themed Streamlit: hero welcome screen, suggestion cards, live routing status, route chips, sources panel, thumbs feedback. |
+| **Production** | Typed settings, structured JSON logs, guardrails, rate limiting, graceful fallbacks, Docker + Compose, health check, CI, offline unit tests. |
 
 ## Architecture
 
-```
-┌─────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  Streamlit  │────▶│  LangGraph       │────▶│  Ollama         │
-│  (app.py)   │     │  Workflow        │     │  (llama3.2)     │
-└─────────────┘     └────────┬─────────┘     └─────────────────┘
-                             │
-              ┌──────────────┼──────────────┐
-              ▼              ▼              ▼
-        ┌──────────┐  ┌───────────┐  ┌──────────────┐
-        │ DuckDuck │  │ Order API │  │ PostgreSQL   │
-        │ Go Search│  │ (mock)    │  │ Checkpointer │
-        └──────────┘  └───────────┘  └──────────────┘
+```mermaid
+flowchart LR
+    user([User]) --> ui["Streamlit UI<br/>app.py · ui/"]
+    ui --> svc["ChatService<br/>services/chat_service.py"]
+    svc --> graph
+
+    subgraph graph["LangGraph orchestrator · graph/"]
+        direction LR
+        router{{"router<br/>guardrails + intent"}}
+        kb["knowledge_base<br/>agent"]
+        ord["order_tracking<br/>agent"]
+        web["web_search<br/>agent"]
+        synth["synthesize<br/>grounded answer"]
+        router -- Send --> kb & ord & web
+        router -- "general / blocked" --> synth
+        kb & ord & web --> synth
+    end
+
+    kb --> pgv[("pgvector<br/>embeddings")]
+    ord -- "local" --> orders["Order service"]
+    ord -- "ORDER_TOOL_TRANSPORT=mcp" --> mcp["FarmFresh MCP server<br/>mcp_server/"]
+    mcp --> orders
+    web --> ddg["DuckDuckGo"]
+    router & synth & titles --> llm["LLM<br/>Groq / OpenAI-compatible / Ollama"]
+    svc --> titles["TitleService"]
+    svc --> threads[("chat_threads<br/>titles")]
+    graph --> ckpt[("Postgres checkpointer<br/>messages")]
+
+    ext([Claude Desktop / IDE agents]) -. MCP .-> mcp
 ```
 
-### Project structure
+### One turn, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as User
+    participant UI as Streamlit
+    participant CS as ChatService
+    participant R as router
+    participant A as agents (parallel)
+    participant S as synthesize
+    participant DB as Postgres
+
+    U->>UI: "Track FF1001 and what if an item arrives damaged?"
+    UI->>CS: stream_reply(thread_id, prompt)
+    CS->>R: guardrails, then LLM route decision
+    R-->>UI: plan: [order_tracking, knowledge_base]
+    par fan-out with Send
+        R->>A: order_tracking(order_id=FF1001)
+    and
+        R->>A: knowledge_base(query)
+    end
+    A-->>UI: tool results (status lines)
+    A->>S: results merged into state
+    S-->>UI: answer tokens (streamed)
+    S->>DB: checkpoint saved
+    CS->>DB: first turn only: LLM title saved to chat_threads
+    UI-->>U: answer, route chips, sources
+```
+
+### How the orchestrator works
+
+1. **router** (`graph/router.py`): input guardrails run first (length, prompt-injection
+   patterns). An LLM with structured output (`RouteDecision`) then picks routes and rewrites
+   the message as a standalone query, so follow-ups like "how often should I water it?" become
+   searchable. If the LLM call fails, a keyword heuristic takes over and routing never blocks.
+2. **dispatch** (`graph/workflow.py`) turns each route into a LangGraph `Send`. Several routes
+   run **in parallel** in one superstep.
+3. **agents** (`graph/nodes.py`) wrap the tools in `tools/`. Each returns a `ToolResult`
+   (`ok`, `content`, `sources`) and never raises.
+4. **synthesize** writes one answer from the system policy, the conversation, and all tool
+   results, citing sources. A custom reducer resets `tool_results` at the start of every turn.
+
+| Route | Agent / tool | Backed by |
+|---|---|---|
+| `knowledge_base` | `tools/knowledge_base.py` | pgvector similarity search (`rag/retriever.py`) |
+| `order_tracking` | `tools/orders.py` | order service, in-process or **via MCP** |
+| `web_search` | `tools/web_search.py` | DuckDuckGo (`ddgs`) |
+| `general` | none | answered directly |
+
+### MCP use case
+
+`mcp_server/server.py` is a FastMCP server that exposes FarmFresh to any MCP client:
+
+| Kind | Name | Purpose |
+|---|---|---|
+| Tool | `track_order(order_id)` | Order status and ETA |
+| Tool | `search_knowledge_base(query, k)` | RAG passages with document IDs |
+| Tool | `list_documents()` | Catalogue of KB documents |
+| Resource | `farmfresh://policy` | The answering and safety policy |
+| Resource | `farmfresh://documents/{id}` | Full text of one document |
+| Prompt | `grounded_answer(question)` | Template for cited answers |
+
+There are two ways to use it:
+
+- **Inside the app.** Set `ORDER_TOOL_TRANSPORT=mcp` and the order agent calls `track_order` over MCP.
+  It uses stdio by default, or `MCP_SERVER_URL` for the HTTP container. This is how a team would consume tools owned by
+  another team (e.g. Orders) without importing their code.
+- **From Claude Desktop / Claude Code / IDE agents.** Add this to the client's MCP config:
+
+  ```json
+  {
+    "mcpServers": {
+      "farmfresh": {
+        "command": "python",
+        "args": ["-m", "mcp_server.server"],
+        "cwd": "/path/to/Farm_fresh_chatbot"
+      }
+    }
+  }
+  ```
+
+## Project structure
 
 ```
 Farm_fresh_chatbot/
-├── app.py                  # Streamlit entry point
-├── assets/
-│   └── styles.css          # Custom UI theme
-├── config/
-│   └── settings.py         # Environment configuration
-├── dao/
-│   └── db_conn.py          # PostgreSQL connection pool
-├── graph/
-│   ├── nodes.py            # LLM and tool nodes
-│   ├── state.py            # LangGraph state schema
-│   ├── tools.py            # Agent tools (search, order tracking)
-│   └── workflow.py         # Graph definition and compilation
-├── mock/
-│   └── mock_order_api.py   # Mock order status data
+├── app.py                      # Streamlit entry point
+├── ui/                         # view components + styles.css
 ├── services/
-│   └── thread_service.py   # Conversation thread management
-├── tests/
-│   └── test_graph.py       # Workflow smoke tests
-├── .env.example            # Environment variable template
-├── requirements.txt        # Python dependencies
-└── README.md
+│   ├── container.py            # composition root (builds everything once)
+│   ├── chat_service.py         # UI-facing service: stream_reply, threads
+│   ├── title_service.py        # LLM chat titles with keyword fallback
+│   ├── order_service.py        # order backend (mock)
+│   └── mcp_client.py           # sync MCP client (stdio / HTTP)
+├── graph/                      # LangGraph orchestrator
+│   ├── state.py  router.py  nodes.py  workflow.py  prompts.py  guardrails.py
+├── tools/                      # knowledge_base, orders, web_search, registry
+├── rag/                        # vectorstore, ingestion CLI, retriever
+├── mcp_server/server.py        # FarmFresh MCP server
+├── dao/                        # Postgres pool + chat_threads repository
+├── config/settings.py          # typed settings (pydantic-settings)
+├── core/                       # logging, LLM factory
+├── data/knowledge_base/        # FF-001 … FF-015 Markdown documents
+├── evals/                      # retrieval + generation evaluation harnesses
+├── tests/                      # offline unit tests (no DB / LLM / network)
+├── Dockerfile  docker-compose.yml  .github/workflows/ci.yml
+└── .streamlit/config.toml      # theme + production server flags
 ```
 
-## Prerequisites
+## Quick start
 
-- Python 3.11+
-- [Ollama](https://ollama.com/) with the `llama3.2` model pulled
-- PostgreSQL 14+
-
-## Setup
-
-### 1. Clone and create a virtual environment
+### Option A: Docker (recommended)
 
 ```bash
-git clone <repository-url>
-cd Farm_fresh_chatbot
-
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
+cp .env.example .env          # set LLM_API_KEY (Groq) or LLM_PROVIDER=ollama
+docker compose up -d --build  # Postgres+pgvector and the app
+docker compose run --rm ingest  # load the knowledge base (first run)
 ```
 
-### 2. Install dependencies
+Open http://localhost:8501. Optional MCP over HTTP: `docker compose --profile mcp up -d mcp`.
+
+### Option B: local Python
 
 ```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-```
-
-### 3. Pull the Ollama model
-
-```bash
-ollama pull llama3.2
-```
-
-### 4. Configure environment variables
-
-```bash
 cp .env.example .env
-```
-
-Edit `.env` and set your values:
-
-| Variable | Description |
-|---|---|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `LANGCHAIN_API_KEY` | Optional — LangSmith API key |
-| `LANGCHAIN_PROJECT` | Optional — LangSmith project name |
-| `LANGCHAIN_TRACING_V2` | Optional — set to `true` to enable tracing |
-
-**Example PostgreSQL setup:**
-
-```sql
-CREATE DATABASE farmfresh;
-CREATE USER farmfresh_app WITH PASSWORD 'your_password';
-GRANT ALL PRIVILEGES ON DATABASE farmfresh TO farmfresh_app;
-```
-
-### 5. Run the application
-
-```bash
+docker compose up -d db        # or any Postgres 14+ with the pgvector extension
+python -m rag.ingestion        # idempotent; --reset to rebuild
 streamlit run app.py
 ```
 
-Open [http://localhost:8501](http://localhost:8501) in your browser.
+## Configuration
 
-## Usage examples
+All settings live in `config/settings.py` and are read from `.env`. The main ones:
 
-| Prompt | Behavior |
-|---|---|
-| *What is crop rotation?* | General answer via LLM |
-| *Latest news on organic farming* | Web search via DuckDuckGo |
-| *Track order FF1001* | Order status lookup tool |
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | none (required) | Postgres with pgvector |
+| `LLM_PROVIDER` | `openai_compatible` | or `ollama` |
+| `LLM_MODEL` / `ROUTER_MODEL` | `openai/gpt-oss-120b` / same | answer model / cheaper routing + titles model |
+| `LLM_BASE_URL`, `LLM_API_KEY` | none | `GROQ_*` names also work |
+| `RETRIEVAL_K`, `RETRIEVAL_MAX_DISTANCE` | `4`, `0.8` | chunks retrieved, weak-match cut-off |
+| `ENABLE_WEB_SEARCH` | `true` | turn the web agent off |
+| `ORDER_TOOL_TRANSPORT` | `local` | `mcp` routes order lookups through MCP |
+| `MAX_INPUT_CHARS`, `RATE_LIMIT_PER_MINUTE` | `2000`, `20` | guardrails |
+| `LOG_JSON` | `false` | JSON logs for production |
+
+## Production readiness checklist
+
+- **No import-time side effects.** DB, models and LLM clients are built lazily in `services/container.py` and cached once per process.
+- **Graceful degradation.** Router falls back to heuristics, tools return `ok=False` instead of raising, LLM errors become a friendly message, and a startup failure shows a setup page.
+- **Idempotent ingestion.** Deterministic chunk IDs (`FF-004_0`) mean re-runs update instead of duplicating.
+- **Guardrails.** Input length, prompt-injection patterns, per-session rate limit, grounded system policy, and tool output treated as data.
+- **Observability.** Structured logs with route, agent timings and turn latency; optional LangSmith tracing; feedback events logged.
+- **Deployment.** Non-root Docker image with CPU-only torch and a baked embedding model, `/_stcore/health` health check, Compose for db/app/ingest/MCP.
+- **Quality gates.** `ruff` + `pytest` in CI. Unit tests cover routing, parallel fan-out, state reset, guardrails, titles, ingestion IDs, and a real MCP stdio round trip.
+- **Evaluation.** `evals/` measures retrieval (precision/recall@k, MRR) and generation (faithfulness, relevance, abstention).
+  On the 30-question set at k=4, recall is 0.889, hit rate 1.000 and MRR 0.978.
 
 ## Development
 
-### Run tests
-
 ```bash
-pip install pytest
-pytest tests/ -v
+pip install -r requirements-dev.txt
+ruff check .
+pytest
+python -m evals.farmfresh_rag_retrieval_eval.evaluate_retrieval     # needs ingested DB
 ```
-
-### Mock order IDs
-
-| Order ID | Status |
-|---|---|
-| `FF1001` | Out for delivery |
-| `FF1002` | Delivered |
-| `FF1003` | Processing |
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
-| UI | Streamlit |
-| Orchestration | LangGraph (`StateGraph`, conditional edges) |
-| LLM | Ollama (`llama3.2`) with tool binding |
-| Tools | LangChain `@tool` + `ToolNode` (DuckDuckGo, order tracking) |
-| Persistence | PostgreSQL + `PostgresSaver` checkpointer |
-| Database client | `psycopg` connection pool |
-| Observability | LangSmith (optional) |
+| UI | Streamlit 1.47+ (custom theme, `st.status`, `st.feedback`, popovers) |
+| Orchestration | LangGraph `StateGraph`, `Send` fan-out, custom reducers |
+| LLM | Groq / any OpenAI-compatible API, or Ollama |
+| RAG | sentence-transformers MiniLM, `langchain-postgres` PGVector |
+| Persistence | PostgreSQL: `PostgresSaver` checkpoints + `chat_threads` table |
+| Tools | DuckDuckGo, order service, MCP (`mcp` Python SDK / FastMCP) |
+| Ops | Docker, Compose, GitHub Actions, pydantic-settings, JSON logging |
 
 ## License
 

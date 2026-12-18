@@ -1,1 +1,1 @@
-"""Data access layer for external persistence."""
+"""Data access layer: PostgreSQL pool and repositories."""

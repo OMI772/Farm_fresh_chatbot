@@ -1,13 +1,13 @@
 """
 Generation eval harness for a RAG pipeline.
 Scores: faithfulness (claim-level), answer relevance, abstention.
-No gold answers needed. Fill in the two TODO functions, then run:  python eval_generation.py
+No gold answers needed. Run from the project root:  python -m evals.farmfresh_rag_generational_eval.evaluate_generation
 """
 import json
 import re
 from collections import defaultdict
-from retriever.retrieval_pipeline import get_retriever
-from graph.nodes import model
+from core.llm import get_chat_model
+from rag.retriever import get_retriever
 
 
 
@@ -15,7 +15,7 @@ from graph.nodes import model
 def call_llm(prompt: str) -> str:
     """Send prompt to your LLM (use a different/stronger model than your generator if you can).
     Return the raw text reply."""
-    llm= model
+    llm = get_chat_model("chat")
     response = llm.invoke(prompt)
     return response.content
 
@@ -24,8 +24,9 @@ def call_llm(prompt: str) -> str:
 def run_pipeline(query: str) -> dict:
     """Return {"answer": str, "chunks": [str, ...]}  (the chunks the model actually saw)."""
     retriever = get_retriever()
-    chunks = retriever.invoke(query)
-    answer = call_llm(f"Use the following context to answer the question: {query}\n\nContext:\n{chunks}")
+    chunks = [doc.page_content for doc in retriever.invoke(query)]
+    context = "\n\n".join(chunks)
+    answer = call_llm(f"Use the following context to answer the question: {query}\n\nContext:\n{context}")
     return {"answer": answer, "chunks": chunks}
 
 

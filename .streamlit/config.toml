@@ -1,0 +1,34 @@
+[server]
+headless = true
+runOnSave = false
+maxUploadSize = 5
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"
+
+[logger]
+level = "info"
+
+[theme]
+base = "light"
+primaryColor = "#2F7D4F"
+backgroundColor = "#FBF8F1"
+secondaryBackgroundColor = "#F2EDE1"
+textColor = "#1F2A22"
+borderColor = "#E4DDCC"
+baseRadius = "0.75rem"
+font = "'Plus Jakarta Sans', sans-serif"
+headingFont = "'Fraunces', serif"
+codeFont = "'JetBrains Mono', monospace"
+
+[theme.sidebar]
+backgroundColor = "#16382A"
+secondaryBackgroundColor = "#1F4A37"
+textColor = "#EEF3EC"
+primaryColor = "#F2B134"
+borderColor = "#2C5A45"
