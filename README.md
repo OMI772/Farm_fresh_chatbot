@@ -176,7 +176,7 @@ Open http://localhost:8501. Optional MCP over HTTP: `docker compose --profile mc
 ### Option B: local Python
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate   # Python 3.10+   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env
 docker compose up -d db        # or any Postgres 14+ with the pgvector extension

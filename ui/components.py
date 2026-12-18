@@ -6,7 +6,7 @@ import html
 import logging
 import uuid
 from collections import OrderedDict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -66,7 +66,7 @@ def queue_prompt(prompt: str) -> None:
 
 
 def allow_request(limit_per_minute: int) -> bool:
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     recent = [t for t in st.session_state.request_times if now - t < timedelta(minutes=1)]
     if len(recent) >= limit_per_minute:
         st.session_state.request_times = recent
@@ -77,7 +77,7 @@ def allow_request(limit_per_minute: int) -> bool:
 
 # -------------------------------------------------------------- sidebar ----
 def _group_threads(threads: list[ChatThread]) -> OrderedDict[str, list[ChatThread]]:
-    today = datetime.now(UTC).astimezone().date()
+    today = datetime.now(timezone.utc).astimezone().date()
     groups: OrderedDict[str, list[ChatThread]] = OrderedDict(
         (label, []) for label in ("Today", "Yesterday", "Previous 7 days", "Older")
     )

@@ -1,6 +1,8 @@
 [server]
 headless = true
 runOnSave = false
+# No file watching: avoids scanning heavy packages (transformers) on startup.
+fileWatcherType = "none"
 maxUploadSize = 5
 enableXsrfProtection = true
 

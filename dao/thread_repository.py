@@ -12,16 +12,20 @@ from datetime import datetime
 
 from psycopg_pool import ConnectionPool
 
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS chat_threads (
-    thread_id        TEXT PRIMARY KEY,
-    title            TEXT        NOT NULL DEFAULT 'New chat',
-    title_generated  BOOLEAN     NOT NULL DEFAULT FALSE,
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS chat_threads_updated_at_idx ON chat_threads (updated_at DESC);
-"""
+# One statement per entry: the pool uses prepare_threshold=0 (required by
+# LangGraph's PostgresSaver), and Postgres cannot prepare multi-statement strings.
+SCHEMA_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS chat_threads (
+        thread_id        TEXT PRIMARY KEY,
+        title            TEXT        NOT NULL DEFAULT 'New chat',
+        title_generated  BOOLEAN     NOT NULL DEFAULT FALSE,
+        created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS chat_threads_updated_at_idx ON chat_threads (updated_at DESC)",
+)
 
 
 @dataclass(frozen=True)
@@ -39,7 +43,8 @@ class ThreadRepository:
 
     def ensure_schema(self) -> None:
         with self._pool.connection() as conn:
-            conn.execute(SCHEMA_SQL)
+            for statement in SCHEMA_STATEMENTS:
+                conn.execute(statement)
 
     def touch(self, thread_id: str) -> None:
         """Create the thread row if needed and mark it as just used."""
